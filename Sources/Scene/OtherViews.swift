@@ -41,7 +41,7 @@ struct AppsView: View {
                         .opacity(0.8)
                         Divider()
                     }
-                    Text("Slack, Discord, Safari, Chrome, and Raycast cannot be themed by other apps. Set their appearance to follow the system, and they switch with Light/Dark.")
+                    Text("Slack, Discord, Safari, and Raycast cannot be themed by other apps. Set their appearance to follow the system, and they switch with Light/Dark.")
                         .foregroundStyle(.secondary)
                 }
                 .font(.callout)

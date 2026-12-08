@@ -57,8 +57,11 @@ public struct KeyValueDocument: Sendable {
                     let last = entries.filter { $0.table == table && $0.lines.lowerBound > header.line }.map(\.lines.upperBound)
                         .filter { line in !headers.contains { $0.line > header.line && $0.line < line } }.max()
                     lines.insert(key + " = " + value, at: (last ?? header.line) + 1)
-                } else if let dotted = entries.last(where: { $0.table == nil && $0.fullKey.hasPrefix(table + ".") }) {
-                    lines.insert(fullKey + " = " + value, at: dotted.lines.upperBound + 1)
+                } else if let dotted = entries.last(where: { entry in
+                    entry.fullKey.hasPrefix(table + ".") && (entry.table.map { table.hasPrefix($0 + ".") } ?? true)
+                }) {
+                    let relativeKey = dotted.table.map { String(fullKey.dropFirst($0.count + 1)) } ?? fullKey
+                    lines.insert(relativeKey + " = " + value, at: dotted.lines.upperBound + 1)
                 } else {
                     if let last = lines.last, !last.trimmingCharacters(in: .whitespaces).isEmpty { lines.append("") }
                     lines += ["[\(table)]", key + " = " + value]

@@ -111,6 +111,30 @@ public struct JSONCDocument: Sendable {
         members.last { $0.key == key }?.value
     }
 
+    public func value(at path: [String]) -> JSONValue? {
+        guard let key = path.first else { return nil }
+        return path.dropFirst().reduce(value(forKey: key)) { value, key in
+            guard case .object(let members)? = value else { return nil }
+            return members.last { $0.key == key }?.value
+        }
+    }
+
+    /// Replaces an existing value in nested objects without reserializing any surrounding settings.
+    public mutating func replaceExisting(_ value: JSONValue, at path: [String]) throws -> Bool {
+        guard let key = path.first, let member = members.last(where: { $0.key == key }) else { return false }
+        if path.count == 1 {
+            try set(value, forKey: key)
+        } else {
+            guard case .object = member.value else { return false }
+            let bytes = Array(text.utf8)
+            var child = try JSONCDocument(text: String(decoding: bytes[member.valueRange], as: UTF8.self))
+            guard try child.replaceExisting(value, at: Array(path.dropFirst())) else { return false }
+            let result = apply([(member.valueRange, child.text)], to: bytes)
+            self = try JSONCDocument(text: String(decoding: result, as: UTF8.self))
+        }
+        return true
+    }
+
     /// Top-level keys in order. A duplicated key is listed once, at its first position.
     public var keys: [String] {
         var seen: Set<String> = []

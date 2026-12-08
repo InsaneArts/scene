@@ -50,7 +50,12 @@ public actor Engine {
             var item = PlannedIntegration(id: integration.id, name: integration.displayName, kind: integration.kind, detection: detection)
             guard detection.installed else { return item }
             if case .blocked(let reason) = detection.setup { item.error = reason; return item }
-            do { item.plan = try integration.plan(request, detection, env) } catch { item.error = "\(error)" }
+            do {
+                var plan = try integration.plan(request, detection, env)
+                let omitted = unplannedResources(for: plan, integration: integration.id)
+                if !omitted.isEmpty { plan.notes.append("Restore colors that Scene managed for a look missing from this theme.") }
+                item.plan = plan
+            } catch { item.error = "\(error)" }
             return item
         }
     }
@@ -146,7 +151,7 @@ public actor Engine {
                     try store.saveLedger(ledger)
                 }
                 step = journal(JournalStep(integration: item.id, resource: resource, summary: op.summary, state: "pending"))
-                let applied = try await execute(op)
+                let applied = try await execute(op, before: before)
                 ledger[resource]?.applied = applied
                 ledger[resource]?.operation = op.stripped
                 ledger[resource]?.lastApplied = Date()
@@ -174,13 +179,17 @@ public actor Engine {
                                      operations: plan.operations.map(\.summary), notes: plan.notes)
         }
 
+        let omitted = unplannedResources(for: plan, integration: item.id)
+        let restored = await restore(omitted, progress: progress)
+        let pending = restored.filter { ledger[$0.resource] != nil }.map { "\($0.resource): \($0.result)" }
         let reload = await integration.reload(item.detection, env, services)
         let verification = await integration.verify(plan, item.detection, env, services)
         var outcome: Outcome = .applied
         switch verification {
         case .mismatch(let reason): outcome = .failed(reason)
         case .overridden(let keys): outcome = .appliedPartlyOverridden(keys)
-        case .matches: break
+        case .matches:
+            if !pending.isEmpty { outcome = .appliedPartlyOverridden(pending) }
         }
         if outcome.isSuccess {
             switch reload {
@@ -193,7 +202,7 @@ public actor Engine {
                 if case .oneTimeSetup(let step) = requirement, case .applied = outcome { outcome = .needsAction(step) }
             }
         }
-        return IntegrationResult(id: item.id, name: item.name, outcome: outcome, operations: plan.operations.map(\.summary), notes: plan.notes)
+        return IntegrationResult(id: item.id, name: item.name, outcome: outcome, operations: plan.operations.map(\.summary), notes: plan.notes + pending)
     }
 
     // MARK: Restore
@@ -224,10 +233,34 @@ public actor Engine {
 
     public func restoreOriginal(only integrationIDs: Set<String>? = nil,
                                 progress: @escaping @Sendable (String) -> Void = { _ in }) async -> [RestoreItem] {
-        var items: [RestoreItem] = []
         let entries = ledger.values
             .filter { integrationIDs == nil || integrationIDs!.contains($0.integration) }
             .sorted { $0.sequence > $1.sequence }
+        let items = await restore(entries, progress: progress)
+        if integrationIDs == nil {
+            var history = store.loadHistory()
+            history.removeAll()
+            try? store.saveHistory(history)
+        }
+        // Running apps must reload, or they keep showing the theme until their next restart.
+        for id in Set(entries.map(\.integration)) {
+            guard let integration = integrations.first(where: { $0.id == id }) else { continue }
+            let detection = await integration.detect(env, services)
+            if detection.installed { _ = await integration.reload(detection, env, services) }
+        }
+        return items
+    }
+
+    private func unplannedResources(for plan: IntegrationPlan, integration id: String) -> [LedgerEntry] {
+        guard plan.restoresUnplannedResources, !plan.operations.isEmpty else { return [] }
+        let planned = Set(plan.operations.map(\.resource))
+        return ledger.values.filter { $0.integration == id && !planned.contains($0.resource) }
+            .sorted { $0.sequence > $1.sequence }
+    }
+
+    private func restore(_ entries: [LedgerEntry], progress: @escaping @Sendable (String) -> Void) async -> [RestoreItem] {
+        guard !entries.isEmpty else { return [] }
+        var items: [RestoreItem] = []
         for entry in entries {
             progress("Restoring \(entry.integration)…")
             let op = entry.operation
@@ -255,17 +288,6 @@ public actor Engine {
             items.append(RestoreItem(resource: entry.resource, integration: entry.integration, result: result, keptUserChange: kept))
         }
         try? store.saveLedger(ledger)
-        if integrationIDs == nil {
-            var history = store.loadHistory()
-            history.removeAll()
-            try? store.saveHistory(history)
-        }
-        // Running apps must reload, or they keep showing the theme until their next restart.
-        for id in Set(entries.map(\.integration)) {
-            guard let integration = integrations.first(where: { $0.id == id }) else { continue }
-            let detection = await integration.detect(env, services)
-            if detection.installed { _ = await integration.reload(detection, env, services) }
-        }
         return items
     }
 
@@ -275,7 +297,17 @@ public actor Engine {
     public func undo(resolveTheme: @Sendable (String, String) -> Theme?, systemIsDark: Bool,
                      progress: @escaping @Sendable (String) -> Void = { _ in }) async -> ApplyReport? {
         var history = store.loadHistory()
-        guard let undone = history.popLast() else { return nil }
+        guard let undone = history.last else { return nil }
+        let chrome = ChromeAccentPreferences.integrationID
+        if ChromeAccentPreferences.isRunning(services),
+           ledger.values.contains(where: { $0.integration == chrome }),
+           (history.count == 1 || history.suffix(2).contains(where: { $0.integrations.contains(chrome) })) {
+            let item = IntegrationResult(id: chrome, name: "Google Chrome accent",
+                                         outcome: .needsAction("Quit Google Chrome, then choose Undo again."),
+                                         operations: [], notes: [])
+            return ApplyReport(themeName: undone.themeName, results: [item], date: Date())
+        }
+        history.removeLast()
         try? store.saveHistory(history)
         guard let previous = history.last, let theme = resolveTheme(previous.themeID, previous.themeVersion) else {
             let restored = await restoreOriginal(progress: progress)
@@ -345,6 +377,8 @@ public actor Engine {
             guard let data = FileOps.read(URL(fileURLWithPath: path)) else { return .absent }
             guard let document = try? JSONCDocument(text: String(decoding: data, as: UTF8.self)) else { return .json(.string("<unreadable>")) }
             return .json(document.value(forKey: key))
+        case .setChromeAccent(let path, _):
+            return .chromeAccent(ChromeAccentPreferences.color(in: URL(fileURLWithPath: path)))
         case .setPreference(let domain, let key, _):
             return .plist(services.preference(domain: domain, key: key))
         case .setPreferenceEntry(let domain, let key, let entry, _):
@@ -408,7 +442,7 @@ public actor Engine {
         }
     }
 
-    func execute(_ op: Operation) async throws -> ResourceState {
+    func execute(_ op: Operation, before: ResourceState) async throws -> ResourceState {
         switch op {
         case .writeManagedFile(let path, let contents):
             try FileOps.write(contents, to: URL(fileURLWithPath: path))
@@ -428,6 +462,12 @@ public actor Engine {
             try document.set(value, forKey: key)
             if document.text != text { try FileOps.write(document.text, to: url) }
             return .json(value)
+        case .setChromeAccent(let path, let color):
+            guard case .chromeAccent(let original?) = before else {
+                throw SceneError.failed("Chrome is no longer using a custom color in this profile")
+            }
+            try ChromeAccentPreferences.setColor(color, expected: original, in: URL(fileURLWithPath: path), services: services)
+            return .chromeAccent(color)
         case .setPreference(let domain, let key, let value):
             try services.setPreference(domain: domain, key: key, value: value)
             return .plist(value)
@@ -534,6 +574,8 @@ public actor Engine {
             var document = try JSONCDocument(text: String(decoding: data, as: UTF8.self))
             try document.set(nil, forKey: key)
             if document.keys.isEmpty { try FileOps.delete(url) } else { try FileOps.write(document.text, to: url) }
+        case (.setChromeAccent(let path, let applied), .chromeAccent(let original?)):
+            try ChromeAccentPreferences.setColor(original, expected: applied, in: URL(fileURLWithPath: path), services: services)
         case (.setPreference(let domain, let key, _), .plist(let value)):
             try services.setPreference(domain: domain, key: key, value: value)
         case (.setPreferenceEntry(let domain, let key, let entry, _), .plist(let value)):

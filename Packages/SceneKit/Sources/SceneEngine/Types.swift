@@ -42,6 +42,7 @@ public enum Operation: Codable, Sendable, Equatable {
     case writeManagedFile(path: String, contents: Data)
     case ensureAnchor(path: String, block: String, placement: Placement)
     case setJSONValue(path: String, key: String, value: JSONValue?)
+    case setChromeAccent(path: String, color: Int32)
     case setPreference(domain: String, key: String, value: PlistValue?)
     /// One entry of a dictionary preference, such as one profile in Terminal's `Window Settings`.
     case setPreferenceEntry(domain: String, key: String, entry: String, value: PlistValue?)
@@ -71,6 +72,7 @@ public enum Operation: Codable, Sendable, Equatable {
         case .writeManagedFile(let path, _): "file:\(path)"
         case .ensureAnchor(let path, _, _): "anchor:\(path)"
         case .setJSONValue(let path, let key, _): "json:\(path)#\(key)"
+        case .setChromeAccent(let path, _): "chrome-accent:\(path)"
         case .setPreference(let domain, let key, _): "pref:\(domain)#\(key)"
         case .setPreferenceEntry(let domain, let key, let entry, _): "pref:\(domain)#\(key)/\(entry)"
         case .setConfigValue(let path, let table, let key, _): "conf:\(path)#\(table.map { $0 + "." } ?? "")\(key)"
@@ -92,6 +94,7 @@ public enum Operation: Codable, Sendable, Equatable {
         case .writeManagedFile(let path, _): "Write \(Self.tilde(path))"
         case .ensureAnchor(let path, _, _): "Add one include block to \(Self.tilde(path))"
         case .setJSONValue(let path, let key, let value): value == nil ? "Remove \"\(key)\" from \(Self.tilde(path))" : "Set \"\(key)\" in \(Self.tilde(path))"
+        case .setChromeAccent(let path, _): "Set Chrome’s accent color in \(Self.tilde(path))"
         case .setPreference(let domain, let key, _): "Set \(key) in \(domain)"
         case .setPreferenceEntry(let domain, let key, let entry, let value): value == nil ? "Remove “\(entry)” from \(key) in \(domain)" : "Set “\(entry)” in \(key) in \(domain)"
         case .setConfigValue(let path, _, let key, let value): value == nil ? "Remove \(key) from \(Self.tilde(path))" : "Set \(key) in \(Self.tilde(path))"
@@ -119,6 +122,7 @@ public enum ResourceState: Codable, Sendable, Equatable {
     case file(sha256: String, backup: String?)
     case anchor(block: String?, fileBackup: String?, fileExisted: Bool)
     case json(JSONValue?)
+    case chromeAccent(Int32?)
     case plist(PlistValue?)
     /// The raw text of a key in a TOML-style file, or nil when the file does not set it.
     case configValue(String?)
@@ -178,9 +182,13 @@ public struct IntegrationPlan: Sendable {
     public var requirements: [Requirement]
     public var conflicts: [String]
     public var notes: [String]
+    /// restore resources this integration managed under an earlier theme but no longer needs.
+    public var restoresUnplannedResources: Bool
 
-    public init(operations: [Operation] = [], requirements: [Requirement] = [], conflicts: [String] = [], notes: [String] = []) {
+    public init(operations: [Operation] = [], requirements: [Requirement] = [], conflicts: [String] = [], notes: [String] = [],
+                restoresUnplannedResources: Bool = false) {
         self.operations = operations; self.requirements = requirements; self.conflicts = conflicts; self.notes = notes
+        self.restoresUnplannedResources = restoresUnplannedResources
     }
 }
 

@@ -192,6 +192,7 @@ struct AppIcon: View {
         "alacritty": [AlacrittyIntegration.bundleID], "rio": [RioIntegration.bundleID],
         "warp": [WarpIntegration.bundleID], "bateri": [BateriIntegration.bundleID],
         "rex": [RexIntegration.bundleID],
+        "codex-desktop": [CodexDesktopIntegration.bundleID], "chrome-accent": [ChromeAccentIntegration.bundleID],
     ]) { $0[$1.id] = $1.bundleIDs }
 
     private static var icons: [String: NSImage?] = [:]

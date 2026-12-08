@@ -48,7 +48,11 @@ Before a theme touches anything, Scene lists each app and every file and setting
 
 ZapFast uses Scene’s current look. Quit ZapFast before applying or restoring, then reopen it: its theme reload command refreshes palettes but does not re-read the selected theme from settings.
 
-Slack, Discord, Safari, Chrome, and Raycast cannot be themed by other apps. Set them to follow the system, and they switch with Light/Dark.
+**Codex Desktop** gets the background, text, accent, and diff colors for each look in the Scene theme. Reopen Codex to read the settings. Scene supports the desktop app's TOML theme tables and dotted settings.
+
+**Google Chrome** gets the accent of the current Scene look in its last-used profile. Choose a custom Chrome color in that profile first, then quit Chrome before applying or undoing the accent. Chrome reads the color when it opens again.
+
+Slack, Discord, Safari, and Raycast cannot be themed by other apps. Set them to follow the system, and they switch with Light/Dark.
 
 ### Your own scripts
 
